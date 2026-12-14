@@ -1,0 +1,137 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "发布 Tag（例如 v0.1.0；在 tag 引用上手动触发时可留空）"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - name: Resolve release tag
+        id: resolve
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [ -n "${INPUT_TAG}" ]; then
+            TAG="${INPUT_TAG}"
+          elif [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            echo "::error::手动触发时请填写 tag（例如 v0.1.0），或在对应的 v* tag 上运行。"
+            exit 1
+          fi
+          case "${TAG}" in
+            v*) ;;
+            *)
+              echo "::error::Tag 必须以 v 开头，当前值: ${TAG}"
+              exit 1
+              ;;
+          esac
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+
+  verify:
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Vet & test (offline)
+        run: |
+          go vet ./...
+          go test -skip TestLiveBiliParse ./...
+
+  build:
+    needs: [meta, verify]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: darwin
+            goarch: arm64
+            ext: ""
+            ldflags: "-s -w"
+            archive: tar.gz
+          - goos: windows
+            goarch: amd64
+            ext: ".exe"
+            ldflags: "-s -w -H=windowsgui"
+            archive: zip
+          - goos: linux
+            goarch: amd64
+            ext: ""
+            ldflags: "-s -w"
+            archive: tar.gz
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          STAGE="stage/${GOOS}-${GOARCH}"
+          mkdir -p "${STAGE}" dist
+          BIN="YuruiBili${{ matrix.ext }}"
+          go vet ./...
+          go build -trimpath -ldflags="${{ matrix.ldflags }}" -o "${STAGE}/${BIN}" .
+          cp README.md LICENSE "${STAGE}/"
+          NAME="YuruiBili-${TAG}-${GOOS}-${GOARCH}"
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            (cd "${STAGE}" && zip -q -r "../../dist/${NAME}.zip" .)
+          else
+            chmod +x "${STAGE}/${BIN}"
+            tar -czf "dist/${NAME}.tar.gz" -C "${STAGE}" .
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+
+  release:
+    needs: [meta, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Generate checksums
+        working-directory: artifacts
+        run: sha256sum YuruiBili-* > checksums.txt
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" artifacts/* --clobber
+          else
+            gh release create "${TAG}" artifacts/* \
+              --target "${GITHUB_SHA}" \
+              --title "${TAG}" \
+              --generate-notes
+          fi
