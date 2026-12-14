@@ -147,6 +147,7 @@ type BiliApp struct {
 	// Navigation & Layout
 	activePage   *ui.Signal[NavPage]
 	activeNavKey *ui.Signal[string]
+	sidebarMode  *ui.Signal[yui.SidebarMode]
 	sidebarWidth *ui.Signal[float32]
 	favFolders   *ui.Signal[[]bili.FavFolder]
 	favLoading   *ui.Signal[bool]
@@ -228,6 +229,7 @@ func NewBiliApp() *BiliApp {
 		themePopOpen:      ui.NewSignal(false),
 		activePage:        ui.NewSignal(PageParse),
 		activeNavKey:      ui.NewSignal("parse"),
+		sidebarMode:       ui.NewSignal(yui.SidebarExpanded),
 		sidebarWidth:      ui.NewSignal(float32(224)),
 		favFolders:        ui.NewSignalFunc([]bili.FavFolder(nil), nil),
 		favLoading:        ui.NewSignal(false),

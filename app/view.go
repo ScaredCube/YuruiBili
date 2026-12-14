@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"runtime"
 
-	"github.com/ScaredCube/Yurui/motion"
 	"github.com/ScaredCube/Yurui/theme"
 	"github.com/ScaredCube/Yurui/yui"
 	s "github.com/egoist/mygo/style"
@@ -18,7 +17,6 @@ func (a *BiliApp) View() {
 	tokensMemo := ui.NewMemo(func() theme.Tokens { return a.currentTokens() })
 	initTok := tokensMemo.Peek()
 	theme.Apply(initTok)
-	tokSig := theme.Signal()
 	a.syncWindowTheme(initTok)
 	ui.Watch(tokensMemo.Get, func(tok, _ theme.Tokens) {
 		theme.Apply(tok)
@@ -31,25 +29,21 @@ func (a *BiliApp) View() {
 		}
 	})
 
-	ui.Column().
-		Style(
-			s.Width(s.Fill),
-			s.Height(s.Fill),
-			s.Dynamic(func() s.Attr { return s.Background(tokSig.Get().BgCanvas) }),
-		).
-		Children(func() {
+	yui.AppShell(func(sh *yui.AppShellScope) {
+		sh.Top(func() {
 			a.renderTitleBar()
-
-			yui.Split(a.sidebarWidth, func() {
-				a.renderSidebar()
-			}, func() {
-				a.renderMainContent()
-			}).Limits(196, 300).Reset(224).FillWidth().Grow(1)
-
-			a.renderLoginDialog()
-			a.renderFFmpegGuideDialog()
-			yui.ToastViewport()
 		})
+		sh.Sidebar(func() {
+			a.renderSidebar()
+		})
+		sh.Main(func() {
+			a.renderMainContent()
+		})
+	})
+
+	a.renderLoginDialog()
+	a.renderFFmpegGuideDialog()
+	yui.ToastViewport()
 }
 
 func (a *BiliApp) renderTitleBar() {
@@ -94,6 +88,8 @@ func (a *BiliApp) renderTitleBar() {
 				})
 		}).
 		Trailing(func() {
+			yui.SidebarToggle(a.sidebarMode).Size(yui.SizeSM)
+
 			accountLabel := func() string {
 				if u := a.user.Get(); u.IsLogin {
 					return u.Username
@@ -145,312 +141,196 @@ func (a *BiliApp) renderTitleBar() {
 
 func (a *BiliApp) renderSidebar() {
 	tokSig := theme.Signal()
-	ui.Column().
-		Style(
-			s.Width(s.Fill),
-			s.Height(s.Fill),
-			s.Padding(10),
-			s.Gap(6),
-			s.Dynamic(func() s.Attr { return s.Background(tokSig.Get().BgSurface) }),
-		).
-		Children(func() {
-			// Primary navigation
-			ui.Text("导航").Style(
-				s.FontSize(11),
-				s.FontWeight(s.Semibold),
-				s.Padding(2, 8),
-				s.Dynamic(func() s.Attr { return s.TextColor(tokSig.Get().TextSecondary) }),
-			)
+	yui.Sidebar(a.sidebarMode, a.activeNavKey, func(sb *yui.SidebarScope) {
+		sb.Section("导航", func() {
+			sb.Item("parse", yui.IconSearch, "视频解析").
+				OnClick(func() { a.selectMainNav(PageParse) })
 
-			a.renderSidebarRow("nav-parse", yui.IconSearch, "视频解析", nil,
-				func() bool { return a.activeNavKey.Get() == "parse" },
-				func() { a.selectMainNav(PageParse) },
-			)
-
-			a.renderSidebarRow("nav-downloads", yui.IconDownload, "下载管理",
-				func() string {
+			sb.Item("downloads", yui.IconDownload, "下载管理").
+				Badge(func() string {
 					if n := len(a.tasks.Get()); n > 0 {
 						return fmt.Sprintf("%d", n)
 					}
 					return ""
-				},
-				func() bool { return a.activeNavKey.Get() == "downloads" },
-				func() { a.selectMainNav(PageDownloads) },
-			)
+				}).
+				BadgeTone(yui.ToneAccent).
+				OnClick(func() { a.selectMainNav(PageDownloads) })
 
-			a.renderSidebarRow("nav-settings", yui.IconSettings, "偏好设置", nil,
-				func() bool { return a.activeNavKey.Get() == "settings" },
-				func() { a.selectMainNav(PageSettings) },
-			)
+			sb.Item("settings", yui.IconSettings, "偏好设置").
+				OnClick(func() { a.selectMainNav(PageSettings) })
+		})
 
-			yui.Divider()
-
-			// Library section: Watch Later + Favlists
-			ui.Row().
-				Style(
-					s.Width(s.Fill),
-					s.Justify(s.SpaceBetween),
-					s.Align(s.Center),
-					s.Padding(0, 2, 0, 8),
-					s.NoShrink(true),
-				).
-				Children(func() {
-					ui.Text("我的收藏").Style(
-						s.FontSize(11),
-						s.FontWeight(s.Semibold),
-						s.Dynamic(func() s.Attr { return s.TextColor(tokSig.Get().TextSecondary) }),
-					)
-					ui.Show(func() bool { return a.user.Get().IsLogin }, func() {
-						refBtn := yui.IconButton("刷新收藏夹", appIconRefresh()).
-							Size(yui.SizeSM).
-							Disabled(a.favLoading).
-							OnClick(a.refreshFavFolders)
-						yui.Tooltip(refBtn.Element(), "刷新收藏夹")
-					})
+		sb.Section("我的收藏", func() {
+			watchItem := sb.Item("watchlater", yui.IconClock, "稍后再看").
+				OnClick(a.openWatchLater)
+			watchMenuOpen := ui.NewSignal(false)
+			yui.ContextMenu(watchItem.Element(), watchMenuOpen, func(m *yui.MenuScope) {
+				m.ItemIcon(yui.IconPlay(), "解析稍后再看", a.openWatchLater)
+				m.ItemIcon(yui.IconCopy(), "复制链接", func() {
+					writeClipboard("https://www.bilibili.com/watchlater/#/list")
+					yui.ShowToast("已复制", "稍后再看链接", yui.ToneNeutral)
 				})
+			})
 
-			yui.Scroll().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
-					watchRow := a.renderSidebarRow("lib-watchlater", yui.IconClock, "稍后再看", nil,
-						func() bool { return a.activeNavKey.Get() == "watchlater" },
-						a.openWatchLater,
-					)
-					watchMenuOpen := ui.NewSignal(false)
-					yui.ContextMenu(watchRow, watchMenuOpen, func(m *yui.MenuScope) {
-						m.ItemIcon(yui.IconPlay(), "解析稍后再看", a.openWatchLater)
-						m.ItemIcon(yui.IconCopy(), "复制链接", func() {
-							writeClipboard("https://www.bilibili.com/watchlater/#/list")
-							yui.ShowToast("已复制", "稍后再看链接", yui.ToneNeutral)
-						})
+			sb.Custom(func() {
+				ui.Show(func() bool { return !a.user.Get().IsLogin }, func() {
+					ui.Show(func() bool { return !sb.IsCompact().Get() }, func() {
+						yui.GhostButton("登录查看收藏夹").
+							Icon(appIconUser()).
+							Size(yui.SizeSM).
+							FillWidth().
+							OnClick(a.openLoginDialog)
 					})
-
-					ui.Show(func() bool { return !a.user.Get().IsLogin }, func() {
-						a.renderSidebarRow("lib-login-hint", appIconUser, "登录查看收藏夹", nil,
-							func() bool { return false },
-							a.openLoginDialog,
-						)
-					}, func() {
-						ui.Show(func() bool { return a.favLoading.Get() && len(a.favFolders.Get()) == 0 }, func() {
-							ui.Row().Style(s.Width(s.Fill), s.Padding(8, 10), s.Align(s.Center), s.Gap(8)).Children(func() {
-								yui.Spinner()
+				}, func() {
+					ui.Show(func() bool { return a.favLoading.Get() && len(a.favFolders.Get()) == 0 }, func() {
+						ui.Row().Style(s.Width(s.Fill), s.Padding(8, 10), s.Align(s.Center), s.Gap(8)).Children(func() {
+							yui.Spinner()
+							ui.Show(func() bool { return !sb.IsCompact().Get() }, func() {
 								ui.Text("加载中...").Style(
 									s.FontSize(11),
 									s.Dynamic(func() s.Attr { return s.TextColor(tokSig.Get().TextSecondary) }),
 								)
 							})
-						}, func() {
-							ui.For(a.favFolders, func(f bili.FavFolder) int64 { return f.ID }, func(f bili.FavFolder) {
-								fKey := fmt.Sprintf("fav:%d", f.ID)
-								var trailing func() string
-								if f.MediaCount > 0 {
-									countStr := fmt.Sprintf("%d", f.MediaCount)
-									trailing = func() string { return countStr }
-								}
-								favIcon := func() *ui.SVG {
-									if a.activeNavKey.Get() == fKey {
-										return yui.IconStarFilled()
-									}
-									return yui.IconStar()
-								}
-								row := a.renderSidebarRow(fKey, favIcon, f.Title, trailing,
-									func() bool { return a.activeNavKey.Get() == fKey },
-									func() { a.openFavFolder(f) },
-								)
-
-								menuOpen := ui.NewSignal(false)
-								yui.ContextMenu(row, menuOpen, func(m *yui.MenuScope) {
-									m.ItemIcon(yui.IconPlay(), "解析此收藏夹", func() { a.openFavFolder(f) })
-									m.ItemIcon(yui.IconCopy(), "复制链接", func() {
-										writeClipboard(f.URL)
-										yui.ShowToast("已复制", f.Title, yui.ToneNeutral)
-									})
-									m.Separator()
-									m.ItemIcon(appIconRefresh(), "刷新收藏夹列表", a.refreshFavFolders)
-								})
-							})
-						})
-					})
-				})
-			})
-
-			yui.Divider()
-
-			// Compact bottom status & account strip
-			ui.Column().Style(s.Width(s.Fill), s.Padding(2, 4), s.Gap(6), s.NoShrink(true)).Children(func() {
-				ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
-					ui.Show(func() bool { return a.user.Get().IsLogin }, func() {
-						ui.Text(func() string { return a.user.Get().Username }).Style(
-							s.SingleLine(true),
-							s.FontWeight(s.Semibold),
-							s.Dynamic(func() s.Attr {
-								tok := tokSig.Get()
-								return s.Of(s.FontSize(tok.Type.Caption), s.TextColor(tok.TextPrimary))
-							}),
-						)
-						ui.Show(func() bool { return a.user.Get().VIPStatus == 1 }, func() {
-							yui.Badge("大会员").Tone(yui.ToneAccent).Size(yui.SizeSM).Icon(yui.IconStarFilled()).Pill()
-						}, func() {
-							yui.Badge("已登录").Tone(yui.ToneSuccess).Size(yui.SizeSM).Icon(yui.IconSuccess()).Pill()
 						})
 					}, func() {
-						ui.Text("未登录").Style(
-							s.SingleLine(true),
-							s.Dynamic(func() s.Attr {
-								tok := tokSig.Get()
-								return s.Of(s.FontSize(tok.Type.Caption), s.TextColor(tok.TextSecondary))
-							}),
-						)
-						yui.PrimaryButton("登录").Size(yui.SizeSM).Icon(appIconUser()).OnClick(a.openLoginDialog)
-					})
-				})
-
-				ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
-					ui.Show(func() bool {
-						running, _ := a.activeDownloadCount()
-						return running > 0
-					}, func() {
-						ui.Text(func() string {
-							_, speed := a.activeDownloadCount()
-							return fmt.Sprintf("下载中 · %s/s", FormatBytes(speed))
-						}).Style(
-							s.SingleLine(true),
-							s.FontSize(11),
-							s.FontWeight(s.Semibold),
-							s.Dynamic(func() s.Attr { return s.TextColor(tokSig.Get().Accent) }),
-						)
-					}, func() {
-						ui.Text("FFmpeg").Style(
-							s.FontSize(11),
-							s.Dynamic(func() s.Attr { return s.TextColor(tokSig.Get().TextSecondary) }),
-						)
-					})
-
-					ffmpegState := func() int {
-						if a.ffmpegDetected.Get() != "" {
-							return 0
-						}
-						if a.ffmpegDownloading.Get() {
-							return 1
-						}
-						return 2
-					}
-					ui.DynamicOn(ffmpegState, func(st int) {
-						switch st {
-						case 0:
-							yui.Badge("就绪").Tone(yui.ToneSuccess).Size(yui.SizeSM).Icon(yui.IconSuccess())
-						case 1:
-							yui.Badge(func() string {
-								return fmt.Sprintf("%.0f%%", a.ffmpegProgress.Get()*100)
-							}).Tone(yui.ToneAccent).Size(yui.SizeSM)
-						default:
-							btnText := "安装"
-							btnIcon := yui.IconTerminal()
-							if runtime.GOOS == "windows" {
-								btnText = "下载"
-								btnIcon = yui.IconDownload()
+						ui.For(a.favFolders, func(f bili.FavFolder) int64 { return f.ID }, func(f bili.FavFolder) {
+							fKey := fmt.Sprintf("fav:%d", f.ID)
+							favIcon := func() *ui.SVG {
+								if a.activeNavKey.Get() == fKey {
+									return yui.IconStarFilled()
+								}
+								return yui.IconStar()
 							}
-							yui.GhostButton(btnText).Size(yui.SizeSM).Icon(btnIcon).OnClick(func() {
-								a.selectMainNav(PageSettings)
-								a.triggerFFmpegSetup()
+							item := sb.Item(fKey, favIcon, f.Title).
+								OnClick(func() { a.openFavFolder(f) })
+							if f.MediaCount > 0 {
+								item.Badge(fmt.Sprintf("%d", f.MediaCount)).BadgeTone(yui.ToneNeutral)
+							}
+
+							menuOpen := ui.NewSignal(false)
+							yui.ContextMenu(item.Element(), menuOpen, func(m *yui.MenuScope) {
+								m.ItemIcon(yui.IconPlay(), "解析此收藏夹", func() { a.openFavFolder(f) })
+								m.ItemIcon(yui.IconCopy(), "复制链接", func() {
+									writeClipboard(f.URL)
+									yui.ShowToast("已复制", f.Title, yui.ToneNeutral)
+								})
+								m.Separator()
+								m.ItemIcon(appIconRefresh(), "刷新收藏夹列表", a.refreshFavFolders)
 							})
-						}
+						})
+
+						ui.Show(func() bool { return !sb.IsCompact().Get() }, func() {
+							yui.GhostButton("刷新收藏夹").
+								Icon(appIconRefresh()).
+								Size(yui.SizeSM).
+								Disabled(a.favLoading).
+								FillWidth().
+								OnClick(a.refreshFavFolders)
+						})
 					})
 				})
 			})
 		})
-}
 
-// renderSidebarRow follows Yurui Lab Workbench's animated sidebar row style:
-// smooth color fade on hover/select, spring-animated left accent pill, vector icon, and list transition.
-func (a *BiliApp) renderSidebarRow(key string, iconFn func() *ui.SVG, label string, trailing func() string, selected func() bool, onClick func()) ui.Element {
-	tokSig := theme.Signal()
-	isSel := ui.NewMemo(selected)
-	selP := ui.AnimateTo(func() float32 {
-		if isSel.Get() {
-			return 1
-		}
-		return 0
-	}, motion.TabSlide)
-
-	row := ui.Row().
-		Key(key).
-		Style(
-			s.Width(s.Fill),
-			s.Height(32),
-			s.Padding(0, 8, 0, 6),
-			s.Gap(7),
-			s.Align(s.Center),
-			s.Cursor(s.CursorPointer),
-			motion.ListItemTransition(),
-			motion.ColorTransition(),
-			s.Dynamic(func() s.Attr {
-				tok := tokSig.Get()
-				rad := s.Radius(tok.Radius.Control)
-				if isSel.Get() {
-					return s.Of(rad, s.Background(tok.BgMuted))
-				}
-				return s.Of(rad, s.Background(s.Transparent), s.Hover(s.Background(tok.BgHover)))
-			}),
-		).
-		OnClick(func() {
-			if onClick != nil {
-				onClick()
-			}
-		}).
-		Children(func() {
-			ui.Box().Style(
-				s.Width(3),
-				s.Radius(1.5),
-				s.NoShrink(true),
-				s.Dynamic(func() s.Attr {
-					tok := tokSig.Get()
-					p := selP.Get()
-					if p < 0 {
-						p = 0
-					}
-					return s.Of(s.Height(14*p), s.Background(tok.Accent.Alpha(min(1, p))))
-				}),
-			)
-
-			if iconFn != nil {
-				yui.Icon(iconFn).Style(
-					s.Width(14),
-					s.Height(14),
-					s.NoShrink(true),
-					s.Dynamic(func() s.Attr {
-						tok := tokSig.Get()
-						if isSel.Get() {
-							return s.TextColor(tok.Accent)
-						}
-						return s.TextColor(tok.TextSecondary)
-					}),
-				)
-			}
-
-			ui.Row().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
-				ui.Text(label).Style(
-					s.SingleLine(true),
-					s.Dynamic(func() s.Attr {
-						tok := tokSig.Get()
-						if isSel.Get() {
-							return s.Of(s.FontSize(tok.Type.Body), s.FontWeight(s.Semibold), s.TextColor(tok.TextPrimary))
-						}
-						return s.Of(s.FontSize(tok.Type.Body), s.FontWeight(500), s.TextColor(tok.TextSecondary))
-					}),
-				)
-				if trailing != nil {
-					ui.Show(func() bool { return trailing() != "" }, func() {
-						ui.Text(trailing).Style(
-							s.SingleLine(true),
-							s.FontSize(11),
-							s.Dynamic(func() s.Attr { return s.TextColor(tokSig.Get().TextSecondary) }),
-						)
+		sb.Footer(func() {
+			ui.Show(func() bool { return a.sidebarMode.Get() == yui.SidebarExpanded }, func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(2, 4), s.Gap(6)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
+						ui.Show(func() bool { return a.user.Get().IsLogin }, func() {
+							ui.Text(func() string { return a.user.Get().Username }).Style(
+								s.SingleLine(true),
+								s.FontWeight(s.Semibold),
+								s.Dynamic(func() s.Attr {
+									tok := tokSig.Get()
+									return s.Of(s.FontSize(tok.Type.Caption), s.TextColor(tok.TextPrimary))
+								}),
+							)
+							ui.Show(func() bool { return a.user.Get().VIPStatus == 1 }, func() {
+								yui.Badge("大会员").Tone(yui.ToneAccent).Size(yui.SizeSM).Icon(yui.IconStarFilled()).Pill()
+							}, func() {
+								yui.Badge("已登录").Tone(yui.ToneSuccess).Size(yui.SizeSM).Icon(yui.IconSuccess()).Pill()
+							})
+						}, func() {
+							ui.Text("未登录").Style(
+								s.SingleLine(true),
+								s.Dynamic(func() s.Attr {
+									tok := tokSig.Get()
+									return s.Of(s.FontSize(tok.Type.Caption), s.TextColor(tok.TextSecondary))
+								}),
+							)
+							yui.PrimaryButton("登录").Size(yui.SizeSM).Icon(appIconUser()).OnClick(a.openLoginDialog)
+						})
 					})
-				}
+
+					ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
+						ui.Show(func() bool {
+							running, _ := a.activeDownloadCount()
+							return running > 0
+						}, func() {
+							ui.Text(func() string {
+								_, speed := a.activeDownloadCount()
+								return fmt.Sprintf("下载中 · %s/s", FormatBytes(speed))
+							}).Style(
+								s.SingleLine(true),
+								s.FontSize(11),
+								s.FontWeight(s.Semibold),
+								s.Dynamic(func() s.Attr { return s.TextColor(tokSig.Get().Accent) }),
+							)
+						}, func() {
+							ui.Text("FFmpeg").Style(
+								s.FontSize(11),
+								s.Dynamic(func() s.Attr { return s.TextColor(tokSig.Get().TextSecondary) }),
+							)
+						})
+
+						ffmpegState := func() int {
+							if a.ffmpegDetected.Get() != "" {
+								return 0
+							}
+							if a.ffmpegDownloading.Get() {
+								return 1
+							}
+							return 2
+						}
+						ui.DynamicOn(ffmpegState, func(st int) {
+							switch st {
+							case 0:
+								yui.Badge("就绪").Tone(yui.ToneSuccess).Size(yui.SizeSM).Icon(yui.IconSuccess())
+							case 1:
+								yui.Badge(func() string {
+									return fmt.Sprintf("%.0f%%", a.ffmpegProgress.Get()*100)
+								}).Tone(yui.ToneAccent).Size(yui.SizeSM)
+							default:
+								btnText := "安装"
+								btnIcon := yui.IconTerminal()
+								if runtime.GOOS == "windows" {
+									btnText = "下载"
+									btnIcon = yui.IconDownload()
+								}
+								yui.GhostButton(btnText).Size(yui.SizeSM).Icon(btnIcon).OnClick(func() {
+									a.selectMainNav(PageSettings)
+									a.triggerFFmpegSetup()
+								})
+							}
+						})
+					})
+				})
+			}, func() {
+				ui.Row().Style(s.Width(40), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
+					expBtn := yui.IconButton("展开侧栏", yui.IconPanelLeftOpen()).
+						Size(yui.SizeSM).
+						OnClick(func() {
+							a.sidebarMode.Set(yui.SidebarExpanded)
+						})
+					yui.Tooltip(expBtn.Element(), "展开侧栏", ui.Placement{Side: ui.SideRight, Align: s.Center, Offset: 8})
+				})
 			})
 		})
-
-	return row
+	}).
+		ExpandedWidth(224).
+		CompactWidth(56).
+		Resizable(a.sidebarWidth, 188, 300).
+		SnapCompactThreshold(120)
 }
 
 func (a *BiliApp) renderMainContent() {
