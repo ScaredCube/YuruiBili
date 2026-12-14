@@ -178,7 +178,7 @@ func (a *BiliApp) renderSidebar() {
 				func() { a.selectMainNav(PageDownloads) },
 			)
 
-			a.renderSidebarRow("nav-settings", appIconSettings, "偏好设置", nil,
+			a.renderSidebarRow("nav-settings", yui.IconSettings, "偏好设置", nil,
 				func() bool { return a.activeNavKey.Get() == "settings" },
 				func() { a.selectMainNav(PageSettings) },
 			)
@@ -344,7 +344,7 @@ func (a *BiliApp) renderSidebar() {
 							}).Tone(yui.ToneAccent).Size(yui.SizeSM)
 						default:
 							btnText := "安装"
-							btnIcon := appIconTerminal()
+							btnIcon := yui.IconTerminal()
 							if runtime.GOOS == "windows" {
 								btnText = "下载"
 								btnIcon = yui.IconDownload()
@@ -563,11 +563,10 @@ func (a *BiliApp) renderLoginDialog() {
 					} else {
 						ui.Column().Style(s.Width(s.Fill), s.Padding(8, 0), s.Gap(10)).Children(func() {
 							yui.Field("SESSDATA / Cookie", "", false, func() {
-								yui.Input(a.cookieInput).
+								yui.PasswordInput(a.cookieInput).
 									Label("SESSDATA / Cookie").
 									Placeholder("粘贴 SESSDATA=... 或完整 Cookie").
 									Icon(appIconKey()).
-									Password().
 									FillWidth().
 									OnSubmit(a.loginWithCookie)
 							})
@@ -615,7 +614,7 @@ func (a *BiliApp) renderFFmpegGuideDialog() {
 					yui.Card().FillWidth().Padding(10).Gap(6).Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
 							ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-								yui.Badge(cmd.Manager).Tone(yui.ToneAccent).Size(yui.SizeSM).Icon(appIconTerminal()).Mono()
+								yui.Badge(cmd.Manager).Tone(yui.ToneAccent).Size(yui.SizeSM).Icon(yui.IconTerminal()).Mono()
 								ui.Text(cmd.Distro).Style(
 									s.FontSize(11),
 									s.Dynamic(func() s.Attr { return s.TextColor(tokSig.Get().TextSecondary) }),

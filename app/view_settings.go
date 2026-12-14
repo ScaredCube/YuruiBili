@@ -46,8 +46,8 @@ func (a *BiliApp) renderSettingsPage() {
 
 				yui.Field("下载目录", "", false, func() {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-						yui.Input(a.downloadDir).Label("下载目录").Icon(appIconFolder()).Grow(1).OnChange(a.saveSettings)
-						yui.Button("选择").Icon(appIconFolder()).OnClick(a.pickDownloadDir)
+						yui.Input(a.downloadDir).Label("下载目录").Icon(yui.IconFolder()).Grow(1).OnChange(a.saveSettings)
+						yui.Button("选择").Icon(yui.IconFolder()).OnClick(a.pickDownloadDir)
 						yui.GhostButton("打开").Icon(appIconFolderOpen()).OnClick(func() {
 							OpenFolder(a.downloadDir.Peek())
 						})
@@ -59,7 +59,7 @@ func (a *BiliApp) renderSettingsPage() {
 						yui.Input(a.ffmpegPath).
 							Label("FFmpeg 路径").
 							Placeholder("留空自动检测").
-							Icon(appIconTerminal()).
+							Icon(yui.IconTerminal()).
 							Grow(1).
 							OnChange(a.saveSettings)
 						yui.Button("浏览").Icon(appIconFolderOpen()).OnClick(a.pickFFmpegBinary)
@@ -79,7 +79,7 @@ func (a *BiliApp) renderSettingsPage() {
 								yui.PrimaryButton("一键下载").Icon(yui.IconDownload()).OnClick(a.triggerFFmpegSetup)
 							})
 						} else {
-							yui.PrimaryButton("安装命令").Icon(appIconTerminal()).OnClick(a.triggerFFmpegSetup)
+							yui.PrimaryButton("安装命令").Icon(yui.IconTerminal()).OnClick(a.triggerFFmpegSetup)
 						}
 					})
 				})

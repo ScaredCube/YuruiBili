@@ -9,7 +9,6 @@ import (
 func TestAppIconsParse(t *testing.T) {
 	icons := map[string]func() *ui.SVG{
 		"paste":       appIconPaste,
-		"folder":      appIconFolder,
 		"folder-open": appIconFolderOpen,
 		"globe":       appIconGlobe,
 		"key":         appIconKey,
@@ -19,8 +18,6 @@ func TestAppIconsParse(t *testing.T) {
 		"pause":       appIconPause,
 		"qr-code":     appIconQRCode,
 		"refresh":     appIconRefresh,
-		"settings":    appIconSettings,
-		"terminal":    appIconTerminal,
 		"user":        appIconUser,
 	}
 	for name, fn := range icons {
