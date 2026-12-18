@@ -370,7 +370,7 @@ func (a *BiliApp) renderEpisodeList() {
 								).
 								Children(func() {
 									ui.Row().Style(s.Grow(1), s.Align(s.Center), s.Gap(10)).Children(func() {
-										yui.Checkbox(ep.selected, "").Size(yui.SizeSM)
+										yui.Checkbox(ep.selected, "").Label(ep.item.Title).Size(yui.SizeSM)
 										ui.Text(fmt.Sprintf("P%02d", ep.item.Index)).Style(
 											s.SingleLine(true),
 											s.FontWeight(s.Semibold),

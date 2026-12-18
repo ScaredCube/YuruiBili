@@ -17,6 +17,7 @@ func (a *BiliApp) View() {
 	tokensMemo := ui.NewMemo(func() theme.Tokens { return a.currentTokens() })
 	initTok := tokensMemo.Peek()
 	theme.Apply(initTok)
+	yui.SetLocale(yui.LocaleZH())
 	a.syncWindowTheme(initTok)
 	ui.Watch(tokensMemo.Get, func(tok, _ theme.Tokens) {
 		theme.Apply(tok)
@@ -88,7 +89,7 @@ func (a *BiliApp) renderTitleBar() {
 				})
 		}).
 		Trailing(func() {
-			yui.SidebarToggle(a.sidebarMode).Size(yui.SizeSM)
+			yui.SidebarToggle(a.sidebarMode, yui.SidebarExpanded, yui.SidebarCompact).Size(yui.SizeSM)
 
 			accountLabel := func() string {
 				if u := a.user.Get(); u.IsLogin {
