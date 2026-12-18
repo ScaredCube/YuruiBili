@@ -54,8 +54,15 @@ func (a *BiliApp) renderTitleBar() {
 		if running > 0 {
 			return fmt.Sprintf("下载中 %d · %s/s", running, FormatBytes(speed))
 		}
-		if m := a.parsed.Get(); m != nil && a.activePage.Get() == PageParse {
-			return m.Title
+		if a.activePage.Get() == PageParse {
+			key := a.activeNavKey.Get()
+			if key == "watchlater" || len(key) > 4 && key[:4] == "fav:" {
+				if m := a.libWS.parsed.Get(); m != nil {
+					return m.Title
+				}
+			} else if m := a.homeWS.parsed.Get(); m != nil {
+				return m.Title
+			}
 		}
 		return ""
 	})
@@ -346,12 +353,14 @@ func (a *BiliApp) renderMainContent() {
 		Children(func() {
 			yui.TabPanels(navIdx, func(idx int) {
 				switch idx {
+				case 0:
+					a.renderParsePage(a.homeWS, true)
 				case 1:
 					a.renderDownloadsPage()
 				case 2:
 					a.renderSettingsPage()
 				default:
-					a.renderParsePage()
+					a.renderParsePage(a.libWS, false)
 				}
 			}).Fill()
 		})

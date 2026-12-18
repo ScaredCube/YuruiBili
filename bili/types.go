@@ -189,6 +189,8 @@ type Config struct {
 	FormatIndex      int    `json:"format_index"` // 0 = mp4, 1 = mkv
 	Threads          int    `json:"threads"`
 	MaxConcurrent    int    `json:"max_concurrent"`
+	DownloadVideo    bool   `json:"download_video"`
+	DownloadAudio    bool   `json:"download_audio"`
 	DownloadCover    bool   `json:"download_cover"`
 	DownloadDanmu    bool   `json:"download_danmu"`
 	DownloadSubtitle bool   `json:"download_subtitle"`
@@ -231,6 +233,8 @@ func DefaultConfig() Config {
 		FormatIndex:      0,
 		Threads:          4,
 		MaxConcurrent:    2,
+		DownloadVideo:    true,
+		DownloadAudio:    true,
 		DownloadCover:    false,
 		DownloadDanmu:    false,
 		DownloadSubtitle: false,
@@ -265,6 +269,10 @@ func LoadConfig() Config {
 	}
 	if strings.TrimSpace(cfg.DownloadDir) == "" {
 		cfg.DownloadDir = DefaultConfig().DownloadDir
+	}
+	if !cfg.DownloadVideo && !cfg.DownloadAudio && !cfg.DownloadCover && !cfg.DownloadDanmu && !cfg.DownloadSubtitle {
+		cfg.DownloadVideo = true
+		cfg.DownloadAudio = true
 	}
 	return cfg
 }

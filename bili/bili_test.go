@@ -160,3 +160,33 @@ func TestFFmpegInstallCommands(t *testing.T) {
 		t.Fatalf("expected >=2 macOS package managers, got %d", len(macCmds))
 	}
 }
+
+func TestShouldWrapInFolder(t *testing.T) {
+	ep := EpisodeItem{Kind: KindVideo, Title: "demo"}
+	cases := []struct {
+		name string
+		opts DownloadOptions
+		want bool
+	}{
+		{"video+audio muxed", DownloadOptions{OutputDir: "dl", DownloadVideo: true, DownloadAudio: true}, false},
+		{"audio only", DownloadOptions{OutputDir: "dl", DownloadAudio: true}, false},
+		{"subtitle only", DownloadOptions{OutputDir: "dl", DownloadSubtitle: true}, false},
+		{"cover+danmu", DownloadOptions{OutputDir: "dl", DownloadCover: true, DownloadDanmu: true}, true},
+		{"video+audio+sub", DownloadOptions{OutputDir: "dl", DownloadVideo: true, DownloadAudio: true, DownloadSubtitle: true}, true},
+		{"audio+cover", DownloadOptions{OutputDir: "dl", DownloadAudio: true, DownloadCover: true}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.opts.ShouldWrapInFolder(ep); got != tc.want {
+				t.Fatalf("ShouldWrapInFolder() = %v, want %v", got, tc.want)
+			}
+			dir := tc.opts.ResolveTargetDir(ep, "demo")
+			if tc.want && dir != "dl/demo" && dir != `dl\demo` {
+				t.Fatalf("expected wrapped folder, got %q", dir)
+			}
+			if !tc.want && dir != "dl" {
+				t.Fatalf("expected flat dir, got %q", dir)
+			}
+		})
+	}
+}

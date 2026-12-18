@@ -161,10 +161,12 @@ func (a *BiliApp) renderSettingsPage() {
 						ui.Text("字幕格式").Style(captionStyle)
 						yui.Dropdown(a.subtitleFmtIdx, subFmtLabels).FillWidth().OnChange(a.saveSettings)
 					})
-					ui.Row().Style(s.Grow(1), s.Gap(16), s.Padding(16, 0, 0, 8), s.Align(s.Center)).Children(func() {
-						yui.Switch(a.downloadCover, "封面").OnChange(a.saveSettings)
-						yui.Switch(a.downloadDanmu, "弹幕").OnChange(a.saveSettings)
-						yui.Switch(a.downloadSubtitle, "字幕").OnChange(a.saveSettings)
+					ui.Row().Style(s.Grow(1), s.Gap(12), s.Padding(16, 0, 0, 8), s.Align(s.Center)).Children(func() {
+						yui.Switch(a.downloadVideo, "视频").Size(yui.SizeSM).OnChange(a.saveSettings)
+						yui.Switch(a.downloadAudio, "音频").Size(yui.SizeSM).OnChange(a.saveSettings)
+						yui.Switch(a.downloadCover, "封面").Size(yui.SizeSM).OnChange(a.saveSettings)
+						yui.Switch(a.downloadDanmu, "弹幕").Size(yui.SizeSM).OnChange(a.saveSettings)
+						yui.Switch(a.downloadSubtitle, "字幕").Size(yui.SizeSM).OnChange(a.saveSettings)
 					})
 				})
 			})

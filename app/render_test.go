@@ -19,8 +19,8 @@ func newDemoApp() *BiliApp {
 		{ID: 102, MID: 10086, Title: "4K 纪录片与风景", MediaCount: 18, URL: "https://space.bilibili.com/10086/favlist?fid=102"},
 		{ID: 103, MID: 10086, Title: "音乐 Live 现场", MediaCount: 27, URL: "https://space.bilibili.com/10086/favlist?fid=103"},
 	})
-	a.urlInput.Set("https://www.bilibili.com/video/BV17x411w7KC")
-	a.parseSeq = 1
+	a.homeWS.urlInput.Set("https://www.bilibili.com/video/BV17x411w7KC")
+	a.homeWS.parseSeq = 1
 	a.setParsedMedia(&bili.ParsedMedia{
 		Kind:       bili.KindVideo,
 		Category:   "投稿视频",
@@ -43,9 +43,14 @@ func newDemoApp() *BiliApp {
 			QualityID:   120,
 			CodecID:     12,
 			Format:      "mp4",
+			WantVideo:   true,
+			WantAudio:   true,
+			WantCover:   true,
+			WantDanmu:   true,
 			OutputPath:  ui.NewSignal(""),
 			Status:      ui.NewSignal(StatusDownloading),
 			Stage:       ui.NewSignal("下载视频流"),
+			ProgressVal: ui.NewSignal(0.56),
 			Downloaded:  ui.NewSignal(int64(68 * 1024 * 1024)),
 			Total:       ui.NewSignal(int64(120 * 1024 * 1024)),
 			SpeedBPS:    ui.NewSignal(int64(14 * 1024 * 1024)),
@@ -62,9 +67,12 @@ func newDemoApp() *BiliApp {
 			QualityID:   80,
 			CodecID:     7,
 			Format:      "mkv",
+			WantVideo:   true,
+			WantAudio:   true,
 			OutputPath:  ui.NewSignal("C:\\Users\\Demo\\Downloads\\YuruiBili\\P02.mkv"),
 			Status:      ui.NewSignal(StatusCompleted),
 			Stage:       ui.NewSignal("已完成"),
+			ProgressVal: ui.NewSignal(1.0),
 			Downloaded:  ui.NewSignal(int64(92 * 1024 * 1024)),
 			Total:       ui.NewSignal(int64(92 * 1024 * 1024)),
 			SpeedBPS:    ui.NewSignal(int64(0)),
@@ -147,6 +155,10 @@ func TestReactiveGraphZeroDiagnostics(t *testing.T) {
 
 	a.selectMainNav(PageParse)
 	tt.Frame()
+	a.libWS.setParsedMedia(&bili.ParsedMedia{Kind: bili.KindVideo, Category: "收藏夹", Title: "独立收藏夹"}, false)
+	if a.homeWS.parsed.Peek().Title == a.libWS.parsed.Peek().Title {
+		t.Fatalf("home and library workspaces must stay isolated")
+	}
 	a.setParsedMedia(&bili.ParsedMedia{
 		Kind:       bili.KindVideo,
 		Category:   "投稿视频",
@@ -159,7 +171,7 @@ func TestReactiveGraphZeroDiagnostics(t *testing.T) {
 		},
 	}, true)
 	tt.Frame()
-	a.episodeFilter.Set("第2页")
+	a.homeWS.episodeFilter.Set("第2页")
 	tt.Frame()
 
 	if tasks := a.tasks.Peek(); len(tasks) > 0 {

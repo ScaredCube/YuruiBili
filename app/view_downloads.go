@@ -120,6 +120,13 @@ func (a *BiliApp) renderTaskCard(t *DownloadTask) {
 		}
 		return bili.VideoCodecLabel(id)
 	}
+	audioLabel := func() string {
+		id := t.ActualAudio.Get()
+		if id == 0 {
+			id = t.AudioID
+		}
+		return bili.AudioQualityLabel(id)
+	}
 
 	yui.Card().FillWidth().Padding(14).Gap(8).Children(func() {
 		// Header row: title + badges + actions
@@ -154,13 +161,17 @@ func (a *BiliApp) renderTaskCard(t *DownloadTask) {
 						yui.Badge(t.Stage).Tone(statusTone).Size(yui.SizeSM).Icon(statusIcon).Pill()
 					})
 
-					if t.Episode.Kind == bili.KindAudio {
-						yui.Badge("音频").Tone(yui.ToneNeutral).Size(yui.SizeSM)
-						yui.Badge("M4A").Tone(yui.ToneNeutral).Size(yui.SizeSM).Mono()
-					} else {
+					if tags := t.AssetTags(); len(tags) > 0 {
+						yui.Badge(strings.Join(tags, " + ")).Tone(yui.ToneNeutral).Size(yui.SizeSM)
+					}
+
+					if t.WantVideo && t.Episode.Kind != bili.KindAudio {
 						yui.Badge(qualLabel).Tone(yui.ToneNeutral).Size(yui.SizeSM)
 						yui.Badge(codecLabel).Tone(yui.ToneNeutral).Size(yui.SizeSM).Mono()
 						yui.Badge(strings.ToUpper(t.Format)).Tone(yui.ToneNeutral).Size(yui.SizeSM).Mono()
+					} else if t.WantAudio || t.Episode.Kind == bili.KindAudio {
+						yui.Badge(audioLabel).Tone(yui.ToneNeutral).Size(yui.SizeSM)
+						yui.Badge("M4A").Tone(yui.ToneNeutral).Size(yui.SizeSM).Mono()
 					}
 				})
 			})
@@ -204,27 +215,72 @@ func (a *BiliApp) renderTaskCard(t *DownloadTask) {
 			})
 		})
 
-		// Progress bar
-		ui.DynamicOn(t.Status.Get, func(st TaskStatus) {
-			progTone := yui.ToneAccent
-			switch st {
-			case StatusCompleted:
-				progTone = yui.ToneSuccess
-			case StatusFailed:
-				progTone = yui.ToneDanger
-			case StatusPaused:
-				progTone = yui.ToneWarning
+		// Progress row: single mounted bar (smooth animation, no recreate flicker) + percentage readout
+		pctText := func() string {
+			st := t.Status.Get()
+			if st == StatusCompleted {
+				return "100%"
 			}
-			yui.Progress(t.Progress).Tone(progTone).Size(yui.SizeSM).FillWidth()
+			p := t.Progress()
+			if p < 0 {
+				return "处理中"
+			}
+			if st == StatusQueued && p == 0 {
+				return "等待"
+			}
+			return fmt.Sprintf("%.0f%%", p*100)
+		}
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+			pr := yui.Progress(t.Progress).Size(yui.SizeMD)
+			pr.Element().Style(s.Grow(1))
+			ui.Effect(func() {
+				tone := yui.ToneAccent
+				switch t.Status.Get() {
+				case StatusCompleted:
+					tone = yui.ToneSuccess
+				case StatusFailed:
+					tone = yui.ToneDanger
+				case StatusPaused:
+					tone = yui.ToneWarning
+				case StatusQueued:
+					tone = yui.ToneNeutral
+				}
+				pr.Tone(tone)
+			})
+			ui.Text(pctText).Style(
+				s.SingleLine(true),
+				s.Width(44),
+				s.AlignSelf(s.Center),
+				s.Font("monospace"),
+				s.FontWeight(s.Semibold),
+				s.FontSize(12),
+				s.Dynamic(func() s.Attr {
+					tok := tokSig.Get()
+					col := tok.TextSecondary
+					switch t.Status.Get() {
+					case StatusDownloading:
+						col = tok.Accent
+					case StatusCompleted:
+						col = tok.Success
+					case StatusFailed:
+						col = tok.Danger
+					case StatusPaused:
+						col = tok.Warning
+					}
+					return s.TextColor(col)
+				}),
+			)
 		})
 
 		// Footer metrics row
 		leftText := func() string {
-			prog := t.Progress() * 100
 			if total := t.Total.Get(); total > 0 {
-				return fmt.Sprintf("%s / %s (%.1f%%)", FormatBytes(t.Downloaded.Get()), FormatBytes(total), prog)
+				return fmt.Sprintf("%s / %s", FormatBytes(t.Downloaded.Get()), FormatBytes(total))
 			}
-			return fmt.Sprintf("%.1f%%", prog)
+			if t.Status.Get() == StatusDownloading {
+				return t.Stage.Get()
+			}
+			return ""
 		}
 		rightText := func() string {
 			if t.Status.Get() == StatusDownloading {
@@ -234,7 +290,7 @@ func (a *BiliApp) renderTaskCard(t *DownloadTask) {
 					dl := t.Downloaded.Get()
 					if total > dl {
 						etaSec := int((total - dl) / speed)
-						right += " · " + FormatDuration(etaSec)
+						right += " · 剩余 " + FormatDuration(etaSec)
 					}
 					return right
 				}
@@ -248,18 +304,20 @@ func (a *BiliApp) renderTaskCard(t *DownloadTask) {
 			return ""
 		}
 
-		ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
-			ui.Text(leftText).Style(
-				s.SingleLine(true),
-				s.FontSize(11),
-				s.Dynamic(func() s.Attr { return s.TextColor(tokSig.Get().TextSecondary) }),
-			)
-			ui.Show(func() bool { return rightText() != "" }, func() {
-				ui.Text(rightText).Style(
+		ui.Show(func() bool { return leftText() != "" || rightText() != "" }, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
+				ui.Text(leftText).Style(
 					s.SingleLine(true),
 					s.FontSize(11),
 					s.Dynamic(func() s.Attr { return s.TextColor(tokSig.Get().TextSecondary) }),
 				)
+				ui.Show(func() bool { return rightText() != "" }, func() {
+					ui.Text(rightText).Style(
+						s.SingleLine(true),
+						s.FontSize(11),
+						s.Dynamic(func() s.Attr { return s.TextColor(tokSig.Get().TextSecondary) }),
+					)
+				})
 			})
 		})
 

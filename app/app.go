@@ -84,34 +84,128 @@ func makeEpisodeRows(seq uint64, page int, items []bili.EpisodeItem) []episodeRo
 	return rows
 }
 
+// parseWorkspace holds an isolated parse view state so Home and Library
+// (Watch Later / Favlists) never overwrite each other.
+type parseWorkspace struct {
+	urlInput         *ui.Signal[string]
+	parsing          *ui.Signal[bool]
+	pageLoading      *ui.Signal[bool]
+	pageJumpIdx      *ui.Signal[int]
+	parseSeq         uint64
+	parseError       *ui.Signal[string]
+	parsed           *ui.Signal[*bili.ParsedMedia]
+	parsedPage       *ui.Signal[int]
+	parsedTotalPages *ui.Signal[int]
+	parsedTotalItems *ui.Signal[int]
+	episodes         *ui.Signal[[]episodeRow]
+	coverBitmap      *ui.Signal[*ui.Bitmap]
+	episodeFilter    *ui.Signal[string]
+}
+
+func newParseWorkspace() *parseWorkspace {
+	return &parseWorkspace{
+		urlInput:         ui.NewSignal(""),
+		parsing:          ui.NewSignal(false),
+		pageLoading:      ui.NewSignal(false),
+		pageJumpIdx:      ui.NewSignal(0),
+		parseError:       ui.NewSignal(""),
+		parsed:           ui.NewSignal[*bili.ParsedMedia](nil),
+		parsedPage:       ui.NewSignal(1),
+		parsedTotalPages: ui.NewSignal(1),
+		parsedTotalItems: ui.NewSignal(0),
+		episodes:         ui.NewSignalFunc([]episodeRow(nil), nil),
+		coverBitmap:      ui.NewSignal[*ui.Bitmap](nil),
+		episodeFilter:    ui.NewSignal(""),
+	}
+}
+
+func (ws *parseWorkspace) setParsedMedia(media *bili.ParsedMedia, inPlace bool) {
+	if media == nil {
+		ws.parsed.Set(nil)
+		ws.parsedPage.Set(1)
+		ws.parsedTotalPages.Set(1)
+		ws.parsedTotalItems.Set(0)
+		ws.episodes.Set(nil)
+		ws.pageJumpIdx.Set(0)
+		return
+	}
+	page := media.Page
+	if page < 1 {
+		page = 1
+	}
+	totalPages := media.TotalPages
+	if totalPages < 1 {
+		totalPages = 1
+	}
+	cur := ws.parsed.Peek()
+	if inPlace && cur != nil {
+		cur.Episodes = media.Episodes
+		cur.Page = page
+		cur.TotalPages = totalPages
+		cur.TotalItems = media.TotalItems
+		if media.CoverURL != "" {
+			cur.CoverURL = media.CoverURL
+		}
+	} else {
+		ws.parsed.Set(media)
+	}
+	ws.episodes.Set(makeEpisodeRows(ws.parseSeq, page, media.Episodes))
+	ws.parsedTotalPages.Set(totalPages)
+	ws.parsedTotalItems.Set(media.TotalItems)
+	ws.parsedPage.Set(page)
+	ws.episodeFilter.Set("")
+	ws.pageJumpIdx.Set(clampIdx(page-1, totalPages))
+}
+
 type DownloadTask struct {
-	ID          string
-	Title       string
-	MediaTitle  string
-	Episode     bili.EpisodeItem
-	QualityID   int
-	CodecID     int
-	AudioID     int
-	Format      string
-	OutputDir   string
-	OutputPath  *ui.Signal[string]
-	Status      *ui.Signal[TaskStatus]
-	Stage       *ui.Signal[string]
-	Downloaded  *ui.Signal[int64]
-	Total       *ui.Signal[int64]
-	SpeedBPS    *ui.Signal[int64]
-	ActualQual  *ui.Signal[int]
-	ActualCodec *ui.Signal[int]
-	ActualAudio *ui.Signal[int]
-	Note        *ui.Signal[string]
-	ErrorMsg    *ui.Signal[string]
-	CreatedAt   time.Time
-	cancel      context.CancelFunc
+	ID             string
+	Title          string
+	MediaTitle     string
+	Episode        bili.EpisodeItem
+	QualityID      int
+	CodecID        int
+	AudioID        int
+	Format         string
+	WantVideo      bool
+	WantAudio      bool
+	WantCover      bool
+	WantDanmu      bool
+	WantSubtitle   bool
+	SubtitleFormat string
+	OutputDir      string
+	OutputPath     *ui.Signal[string]
+	Status         *ui.Signal[TaskStatus]
+	Stage          *ui.Signal[string]
+	ProgressVal    *ui.Signal[float64] // [0, 1] or -1 for indeterminate
+	Downloaded     *ui.Signal[int64]
+	Total          *ui.Signal[int64]
+	SpeedBPS       *ui.Signal[int64]
+	ActualQual     *ui.Signal[int]
+	ActualCodec    *ui.Signal[int]
+	ActualAudio    *ui.Signal[int]
+	Note           *ui.Signal[string]
+	ErrorMsg       *ui.Signal[string]
+	CreatedAt      time.Time
+	cancel         context.CancelFunc
 }
 
 func (t *DownloadTask) Progress() float64 {
-	if t.Status.Get() == StatusCompleted {
+	st := t.Status.Get()
+	if st == StatusCompleted {
 		return 1.0
+	}
+	if t.ProgressVal != nil {
+		v := t.ProgressVal.Get()
+		if v < 0 {
+			if st == StatusDownloading {
+				return -1
+			}
+			return 0
+		}
+		if v > 1 {
+			return 1
+		}
+		return v
 	}
 	total := t.Total.Get()
 	if total <= 0 {
@@ -125,6 +219,38 @@ func (t *DownloadTask) Progress() float64 {
 		return 1
 	}
 	return p
+}
+
+func (t *DownloadTask) HasMedia() bool {
+	return t.WantVideo || t.WantAudio
+}
+
+func (t *DownloadTask) AssetTags() []string {
+	var tags []string
+	if t.Episode.Kind == bili.KindAudio {
+		if t.WantAudio || t.WantVideo {
+			tags = append(tags, "纯音频")
+		}
+	} else {
+		switch {
+		case t.WantVideo && t.WantAudio:
+			tags = append(tags, "音视频")
+		case t.WantVideo:
+			tags = append(tags, "纯视频")
+		case t.WantAudio:
+			tags = append(tags, "纯音频")
+		}
+	}
+	if t.WantCover {
+		tags = append(tags, "封面")
+	}
+	if t.WantDanmu {
+		tags = append(tags, "弹幕")
+	}
+	if t.WantSubtitle {
+		tags = append(tags, "字幕")
+	}
+	return tags
 }
 
 // BiliApp holds the entire desktop application state.
@@ -175,26 +301,17 @@ type BiliApp struct {
 	ffmpegCancel      context.CancelFunc
 	ffmpegGuideOpen   *ui.Signal[bool]
 
-	// Parse Page State
-	urlInput         *ui.Signal[string]
-	parsing          *ui.Signal[bool]
-	pageLoading      *ui.Signal[bool]
-	pageJumpIdx      *ui.Signal[int]
-	parseSeq         uint64
-	parseError       *ui.Signal[string]
-	parsed           *ui.Signal[*bili.ParsedMedia]
-	parsedPage       *ui.Signal[int]
-	parsedTotalPages *ui.Signal[int]
-	parsedTotalItems *ui.Signal[int]
-	episodes         *ui.Signal[[]episodeRow]
-	coverBitmap      *ui.Signal[*ui.Bitmap]
-	episodeFilter    *ui.Signal[string]
+	// Isolated Parse Workspaces (Home vs Library collections)
+	homeWS *parseWorkspace
+	libWS  *parseWorkspace
 
 	// Download Options (synced with Cfg defaults)
 	qualityIdx       *ui.Signal[int]
 	codecIdx         *ui.Signal[int]
 	audioIdx         *ui.Signal[int]
 	formatIdx        *ui.Signal[int]
+	downloadVideo    *ui.Signal[bool]
+	downloadAudio    *ui.Signal[bool]
 	downloadCover    *ui.Signal[bool]
 	downloadDanmu    *ui.Signal[bool]
 	downloadSubtitle *ui.Signal[bool]
@@ -251,22 +368,14 @@ func NewBiliApp() *BiliApp {
 		ffmpegSpeedBPS:    ui.NewSignal(int64(0)),
 		ffmpegError:       ui.NewSignal(""),
 		ffmpegGuideOpen:   ui.NewSignal(false),
-		urlInput:          ui.NewSignal(""),
-		parsing:           ui.NewSignal(false),
-		pageLoading:       ui.NewSignal(false),
-		pageJumpIdx:       ui.NewSignal(0),
-		parseError:        ui.NewSignal(""),
-		parsed:            ui.NewSignal[*bili.ParsedMedia](nil),
-		parsedPage:        ui.NewSignal(1),
-		parsedTotalPages:  ui.NewSignal(1),
-		parsedTotalItems:  ui.NewSignal(0),
-		episodes:          ui.NewSignalFunc([]episodeRow(nil), nil),
-		coverBitmap:       ui.NewSignal[*ui.Bitmap](nil),
-		episodeFilter:     ui.NewSignal(""),
+		homeWS:            newParseWorkspace(),
+		libWS:             newParseWorkspace(),
 		qualityIdx:        ui.NewSignal(clampIdx(cfg.QualityIndex, len(bili.VideoQualityOptions))),
 		codecIdx:          ui.NewSignal(clampIdx(cfg.CodecIndex, len(bili.VideoCodecOptions))),
 		audioIdx:          ui.NewSignal(clampIdx(cfg.AudioIndex, len(bili.AudioQualityOptions))),
 		formatIdx:         ui.NewSignal(clampIdx(cfg.FormatIndex, len(bili.OutputFormatOptions))),
+		downloadVideo:     ui.NewSignal(cfg.DownloadVideo),
+		downloadAudio:     ui.NewSignal(cfg.DownloadAudio),
 		downloadCover:     ui.NewSignal(cfg.DownloadCover),
 		downloadDanmu:     ui.NewSignal(cfg.DownloadDanmu),
 		downloadSubtitle:  ui.NewSignal(cfg.DownloadSubtitle),
@@ -306,42 +415,16 @@ func (a *BiliApp) AttachWindow(win *mygo.Window) {
 	})
 }
 
+func (a *BiliApp) activeWS() *parseWorkspace {
+	key := a.activeNavKey.Peek()
+	if key == "watchlater" || strings.HasPrefix(key, "fav:") {
+		return a.libWS
+	}
+	return a.homeWS
+}
+
 func (a *BiliApp) setParsedMedia(media *bili.ParsedMedia, inPlace bool) {
-	if media == nil {
-		a.parsed.Set(nil)
-		a.parsedPage.Set(1)
-		a.parsedTotalPages.Set(1)
-		a.parsedTotalItems.Set(0)
-		a.episodes.Set(nil)
-		a.pageJumpIdx.Set(0)
-		return
-	}
-	page := media.Page
-	if page < 1 {
-		page = 1
-	}
-	totalPages := media.TotalPages
-	if totalPages < 1 {
-		totalPages = 1
-	}
-	cur := a.parsed.Peek()
-	if inPlace && cur != nil {
-		cur.Episodes = media.Episodes
-		cur.Page = page
-		cur.TotalPages = totalPages
-		cur.TotalItems = media.TotalItems
-		if media.CoverURL != "" {
-			cur.CoverURL = media.CoverURL
-		}
-	} else {
-		a.parsed.Set(media)
-	}
-	a.episodes.Set(makeEpisodeRows(a.parseSeq, page, media.Episodes))
-	a.parsedTotalPages.Set(totalPages)
-	a.parsedTotalItems.Set(media.TotalItems)
-	a.parsedPage.Set(page)
-	a.episodeFilter.Set("")
-	a.pageJumpIdx.Set(clampIdx(page-1, totalPages))
+	a.homeWS.setParsedMedia(media, inPlace)
 }
 
 // navPageIndex maps the active sidebar selection to a sequential index for yui.TabPanels transitions.
@@ -381,13 +464,13 @@ func (a *BiliApp) selectMainNav(page NavPage) {
 func (a *BiliApp) openWatchLater() {
 	a.activePage.Set(PageParse)
 	a.activeNavKey.Set("watchlater")
-	a.quickParse("https://www.bilibili.com/watchlater/#/list")
+	a.quickParseIn(a.libWS, "https://www.bilibili.com/watchlater/#/list")
 }
 
 func (a *BiliApp) openFavFolder(f bili.FavFolder) {
 	a.activePage.Set(PageParse)
 	a.activeNavKey.Set(fmt.Sprintf("fav:%d", f.ID))
-	a.quickParse(f.URL)
+	a.quickParseIn(a.libWS, f.URL)
 }
 
 func (a *BiliApp) refreshFavFolders() {
@@ -458,6 +541,8 @@ func (a *BiliApp) saveSettings() {
 	a.Cfg.CodecIndex = a.codecIdx.Peek()
 	a.Cfg.AudioIndex = a.audioIdx.Peek()
 	a.Cfg.FormatIndex = a.formatIdx.Peek()
+	a.Cfg.DownloadVideo = a.downloadVideo.Peek()
+	a.Cfg.DownloadAudio = a.downloadAudio.Peek()
 	a.Cfg.DownloadCover = a.downloadCover.Peek()
 	a.Cfg.DownloadDanmu = a.downloadDanmu.Peek()
 	a.Cfg.DownloadSubtitle = a.downloadSubtitle.Peek()
@@ -526,52 +611,60 @@ func (a *BiliApp) syncWindowTheme(tok theme.Tokens) {
 // --- Parsing ---
 
 func (a *BiliApp) startParse() {
-	a.parsePageInternal(1, false)
+	a.parsePageIn(a.homeWS, 1, false)
+}
+
+func (a *BiliApp) startParseIn(ws *parseWorkspace) {
+	a.parsePageIn(ws, 1, false)
 }
 
 func (a *BiliApp) quickParse(target string) {
-	a.urlInput.Set(target)
-	a.parsePageInternal(1, false)
+	a.quickParseIn(a.homeWS, target)
+}
+
+func (a *BiliApp) quickParseIn(ws *parseWorkspace, target string) {
+	ws.urlInput.Set(target)
+	a.parsePageIn(ws, 1, false)
 }
 
 // flipParsePage flips to another page of the current collection without reloading the whole page,
 // refreshing only the cover image and bottom video list.
-func (a *BiliApp) flipParsePage(page int) {
-	if a.parsed.Peek() == nil {
-		a.parsePageInternal(page, false)
+func (a *BiliApp) flipParsePage(ws *parseWorkspace, page int) {
+	if ws.parsed.Peek() == nil {
+		a.parsePageIn(ws, page, false)
 		return
 	}
-	a.parsePageInternal(page, true)
+	a.parsePageIn(ws, page, true)
 }
 
-func (a *BiliApp) parsePageInternal(page int, inPlace bool) {
-	raw := strings.TrimSpace(a.urlInput.Peek())
+func (a *BiliApp) parsePageIn(ws *parseWorkspace, page int, inPlace bool) {
+	raw := strings.TrimSpace(ws.urlInput.Peek())
 	if raw == "" {
 		yui.ShowToast("请输入链接", "支持视频、番剧、课程、收藏夹、UP空间与音频链接。", yui.ToneWarning)
 		return
 	}
-	if a.parsing.Peek() || a.pageLoading.Peek() {
+	if ws.parsing.Peek() || ws.pageLoading.Peek() {
 		return
 	}
 	if page < 1 {
 		page = 1
 	}
 
-	a.parseSeq++
-	seq := a.parseSeq
-	a.parseError.Set("")
+	ws.parseSeq++
+	seq := ws.parseSeq
+	ws.parseError.Set("")
 	prevCoverURL := ""
-	hadCover := a.coverBitmap.Peek() != nil
-	existing := a.parsed.Peek()
+	hadCover := ws.coverBitmap.Peek() != nil
+	existing := ws.parsed.Peek()
 	if inPlace && existing != nil {
-		a.pageLoading.Set(true)
+		ws.pageLoading.Set(true)
 		prevCoverURL = existing.CoverURL
 	} else {
 		inPlace = false
-		a.parsing.Set(true)
-		a.coverBitmap.Set(nil)
+		ws.parsing.Set(true)
+		ws.coverBitmap.Set(nil)
 		hadCover = false
-		a.pageJumpIdx.Set(0)
+		ws.pageJumpIdx.Set(0)
 	}
 
 	go func() {
@@ -580,31 +673,31 @@ func (a *BiliApp) parsePageInternal(page int, inPlace bool) {
 		media, err := a.Client.ParseURLPage(ctx, raw, page)
 
 		a.runOnUI(func() {
-			if a.parseSeq != seq {
+			if ws.parseSeq != seq {
 				return
 			}
 			if inPlace {
-				a.pageLoading.Set(false)
+				ws.pageLoading.Set(false)
 			} else {
-				a.parsing.Set(false)
+				ws.parsing.Set(false)
 			}
 			if err != nil {
-				a.parseError.Set(err.Error())
-				curPage := a.parsedPage.Peek()
+				ws.parseError.Set(err.Error())
+				curPage := ws.parsedPage.Peek()
 				if curPage > 0 {
-					a.pageJumpIdx.Set(clampIdx(curPage-1, a.parsedTotalPages.Peek()))
+					ws.pageJumpIdx.Set(clampIdx(curPage-1, ws.parsedTotalPages.Peek()))
 				}
 				return
 			}
-			a.setParsedMedia(media, inPlace)
+			ws.setParsedMedia(media, inPlace)
 		})
 
 		if err == nil && media != nil && media.CoverURL != "" && (!inPlace || media.CoverURL != prevCoverURL || !hadCover) {
 			if img, imgErr := a.Client.FetchImage(ctx, media.CoverURL); imgErr == nil && img != nil {
 				bmp := ui.NewBitmap(img)
 				a.runOnUI(func() {
-					if a.parseSeq == seq {
-						a.coverBitmap.Set(bmp)
+					if ws.parseSeq == seq {
+						ws.coverBitmap.Set(bmp)
 					}
 				})
 			}
@@ -769,20 +862,33 @@ func (a *BiliApp) logout() {
 
 // --- Download Queue & Scheduler ---
 
-func (a *BiliApp) enqueueEpisodes(eps []bili.EpisodeItem) {
+func (a *BiliApp) enqueueEpisodes(ws *parseWorkspace, eps []bili.EpisodeItem) {
 	if len(eps) == 0 {
 		yui.ShowToast("未选择内容", "请至少勾选一项。", yui.ToneWarning)
 		return
 	}
+	wantVideo := a.downloadVideo.Peek()
+	wantAudio := a.downloadAudio.Peek()
+	wantCover := a.downloadCover.Peek()
+	wantDanmu := a.downloadDanmu.Peek()
+	wantSubtitle := a.downloadSubtitle.Peek()
+	if !wantVideo && !wantAudio && !wantCover && !wantDanmu && !wantSubtitle {
+		yui.ShowToast("未选择下载内容", "请至少勾选视频、音频、封面、弹幕或字幕之一。", yui.ToneWarning)
+		return
+	}
+
 	a.saveSettings()
 	qOpt := bili.VideoQualityOptions[a.qualityIdx.Peek()]
 	cOpt := bili.VideoCodecOptions[a.codecIdx.Peek()]
 	aOpt := bili.AudioQualityOptions[a.audioIdx.Peek()]
 	fmtStr := bili.OutputFormatOptions[a.formatIdx.Peek()]
+	subFmt := bili.SubtitleFormatOptions[clampIdx(a.subtitleFmtIdx.Peek(), len(bili.SubtitleFormatOptions))]
 
 	mediaTitle := ""
-	if parsed := a.parsed.Peek(); parsed != nil {
-		mediaTitle = parsed.Title
+	if ws != nil {
+		if parsed := ws.parsed.Peek(); parsed != nil {
+			mediaTitle = parsed.Title
+		}
 	}
 
 	list := append([]*DownloadTask(nil), a.tasks.Peek()...)
@@ -792,32 +898,46 @@ func (a *BiliApp) enqueueEpisodes(eps []bili.EpisodeItem) {
 		if mediaTitle != "" && len(eps) > 1 && !strings.Contains(title, mediaTitle) {
 			title = fmt.Sprintf("%s - P%02d %s", mediaTitle, ep.Index, ep.Title)
 		}
+		epVideo := wantVideo && ep.Kind != bili.KindAudio
+		epAudio := wantAudio
+		if ep.Kind == bili.KindAudio && !epAudio && wantVideo {
+			epAudio = true
+		}
+		epDanmu := wantDanmu && ep.Kind != bili.KindAudio
+		epSub := wantSubtitle && ep.Kind != bili.KindAudio
 		taskFmt := fmtStr
-		if ep.Kind == bili.KindAudio {
+		if ep.Kind == bili.KindAudio || (!epVideo && epAudio) {
 			taskFmt = "m4a"
 		}
 		task := &DownloadTask{
-			ID:          fmt.Sprintf("dl-%d-%d", time.Now().UnixMilli(), a.taskSeq),
-			Title:       title,
-			MediaTitle:  mediaTitle,
-			Episode:     ep,
-			QualityID:   qOpt.ID,
-			CodecID:     cOpt.ID,
-			AudioID:     aOpt.ID,
-			Format:      taskFmt,
-			OutputDir:   a.Cfg.DownloadDir,
-			OutputPath:  ui.NewSignal(""),
-			Status:      ui.NewSignal(StatusQueued),
-			Stage:       ui.NewSignal("排队中"),
-			Downloaded:  ui.NewSignal(int64(0)),
-			Total:       ui.NewSignal(int64(0)),
-			SpeedBPS:    ui.NewSignal(int64(0)),
-			ActualQual:  ui.NewSignal(0),
-			ActualCodec: ui.NewSignal(0),
-			ActualAudio: ui.NewSignal(0),
-			Note:        ui.NewSignal(""),
-			ErrorMsg:    ui.NewSignal(""),
-			CreatedAt:   time.Now(),
+			ID:             fmt.Sprintf("dl-%d-%d", time.Now().UnixMilli(), a.taskSeq),
+			Title:          title,
+			MediaTitle:     mediaTitle,
+			Episode:        ep,
+			QualityID:      qOpt.ID,
+			CodecID:        cOpt.ID,
+			AudioID:        aOpt.ID,
+			Format:         taskFmt,
+			WantVideo:      epVideo,
+			WantAudio:      epAudio,
+			WantCover:      wantCover,
+			WantDanmu:      epDanmu,
+			WantSubtitle:   epSub,
+			SubtitleFormat: subFmt,
+			OutputDir:      a.Cfg.DownloadDir,
+			OutputPath:     ui.NewSignal(""),
+			Status:         ui.NewSignal(StatusQueued),
+			Stage:          ui.NewSignal("排队中"),
+			ProgressVal:    ui.NewSignal(0.0),
+			Downloaded:     ui.NewSignal(int64(0)),
+			Total:          ui.NewSignal(int64(0)),
+			SpeedBPS:       ui.NewSignal(int64(0)),
+			ActualQual:     ui.NewSignal(0),
+			ActualCodec:    ui.NewSignal(0),
+			ActualAudio:    ui.NewSignal(0),
+			Note:           ui.NewSignal(""),
+			ErrorMsg:       ui.NewSignal(""),
+			CreatedAt:      time.Now(),
 		}
 		list = append([]*DownloadTask{task}, list...)
 	}
@@ -853,10 +973,19 @@ func (a *BiliApp) startTask(t *DownloadTask) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.cancel = cancel
 	t.Status.Set(StatusDownloading)
-	t.Stage.Set("解析流")
+	t.Stage.Set("准备中")
+	if t.ProgressVal != nil {
+		t.ProgressVal.Set(-1)
+	}
+	t.Downloaded.Set(0)
+	t.Total.Set(0)
 	t.ErrorMsg.Set("")
 	t.Note.Set("")
 
+	subFmt := t.SubtitleFormat
+	if subFmt == "" {
+		subFmt = bili.SubtitleFormatOptions[clampIdx(a.Cfg.SubtitleFormat, len(bili.SubtitleFormatOptions))]
+	}
 	opts := bili.DownloadOptions{
 		OutputDir:        t.OutputDir,
 		BaseFileName:     t.Title,
@@ -866,10 +995,12 @@ func (a *BiliApp) startTask(t *DownloadTask) {
 		AudioID:          t.AudioID,
 		Threads:          a.Cfg.Threads,
 		FFmpegPath:       a.Cfg.FFmpegPath,
-		DownloadCover:    a.Cfg.DownloadCover,
-		DownloadDanmu:    a.Cfg.DownloadDanmu,
-		DownloadSubtitle: a.Cfg.DownloadSubtitle,
-		SubtitleFormat:   bili.SubtitleFormatOptions[clampIdx(a.Cfg.SubtitleFormat, len(bili.SubtitleFormatOptions))],
+		DownloadVideo:    t.WantVideo,
+		DownloadAudio:    t.WantAudio,
+		DownloadCover:    t.WantCover,
+		DownloadDanmu:    t.WantDanmu,
+		DownloadSubtitle: t.WantSubtitle,
+		SubtitleFormat:   subFmt,
 	}
 
 	go func() {
@@ -879,9 +1010,15 @@ func (a *BiliApp) startTask(t *DownloadTask) {
 					return
 				}
 				t.Stage.Set(u.Stage)
+				if t.ProgressVal != nil {
+					t.ProgressVal.Set(u.Progress)
+				}
 				if u.Total > 0 {
 					t.Downloaded.Set(u.Downloaded)
 					t.Total.Set(u.Total)
+				} else if u.Progress < 0 {
+					t.Downloaded.Set(0)
+					t.Total.Set(0)
 				}
 				t.SpeedBPS.Set(u.SpeedBPS)
 				if u.Quality > 0 {
@@ -903,14 +1040,23 @@ func (a *BiliApp) startTask(t *DownloadTask) {
 				if ctx.Err() == context.Canceled {
 					t.Status.Set(StatusPaused)
 					t.Stage.Set("已暂停")
+					if t.ProgressVal != nil && t.ProgressVal.Peek() < 0 {
+						t.ProgressVal.Set(0)
+					}
 				} else {
 					t.Status.Set(StatusFailed)
 					t.Stage.Set("失败")
 					t.ErrorMsg.Set(err.Error())
+					if t.ProgressVal != nil && t.ProgressVal.Peek() < 0 {
+						t.ProgressVal.Set(0)
+					}
 				}
 			} else if res != nil {
 				t.Status.Set(StatusCompleted)
 				t.Stage.Set("已完成")
+				if t.ProgressVal != nil {
+					t.ProgressVal.Set(1.0)
+				}
 				t.OutputPath.Set(res.OutputPath)
 				t.ActualQual.Set(res.ActualQuality)
 				t.ActualCodec.Set(res.ActualCodec)
@@ -1101,6 +1247,55 @@ func (a *BiliApp) pickFFmpegBinary() {
 			a.saveSettings()
 		})
 	}()
+}
+
+func OpenURL(rawURL string) {
+	u := strings.TrimSpace(rawURL)
+	if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
+		return
+	}
+	switch runtime.GOOS {
+	case "windows":
+		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", u).Start()
+	case "darwin":
+		_ = exec.Command("open", u).Start()
+	default:
+		_ = exec.Command("xdg-open", u).Start()
+	}
+}
+
+func episodeBVID(ep bili.EpisodeItem) string {
+	if ep.BVID != "" {
+		return ep.BVID
+	}
+	if ep.AID > 0 {
+		return bili.AIDToBVID(ep.AID)
+	}
+	return ""
+}
+
+func episodeWebURL(ep bili.EpisodeItem) string {
+	switch ep.Kind {
+	case bili.KindAudio:
+		if ep.SID > 0 {
+			return fmt.Sprintf("https://www.bilibili.com/audio/au%d", ep.SID)
+		}
+	case bili.KindBangumi:
+		if ep.EPID > 0 {
+			return fmt.Sprintf("https://www.bilibili.com/bangumi/play/ep%d", ep.EPID)
+		}
+	case bili.KindCheese:
+		if ep.EPID > 0 {
+			return fmt.Sprintf("https://www.bilibili.com/cheese/play/ep%d", ep.EPID)
+		}
+	}
+	if bvid := episodeBVID(ep); bvid != "" {
+		return "https://www.bilibili.com/video/" + bvid
+	}
+	if ep.AID > 0 {
+		return fmt.Sprintf("https://www.bilibili.com/video/av%d", ep.AID)
+	}
+	return ""
 }
 
 func OpenFolder(dir string) {
