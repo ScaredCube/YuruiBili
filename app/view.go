@@ -397,10 +397,21 @@ func (a *BiliApp) renderLoginDialog() {
 				})
 			})
 			d.Footer(func() {
-				yui.DangerButton("退出登录").Icon(appIconLogOut()).OnClick(func() {
-					a.logout()
-					d.Close()
+				logoutBtn := yui.DangerButton("退出登录").Icon(appIconLogOut()).OnClick(func() {
+					a.logoutPopOpen.Set(true)
 				})
+				yui.Popconfirm(
+					logoutBtn.Element(),
+					a.logoutPopOpen,
+					"确定退出当前账号？",
+					ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: 6, SwallowOutside: true},
+				).
+					Description("退出后将清除本地登录凭证。").
+					ConfirmText("退出").
+					OnConfirm(func() {
+						a.logout()
+						d.Close()
+					})
 				yui.PrimaryButton("完成").Icon(yui.IconCheck()).OnClick(d.Close)
 			})
 		}, func() {

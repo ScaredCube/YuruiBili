@@ -42,16 +42,27 @@ func (a *BiliApp) renderDownloadsPage() {
 							a.pauseTask(t)
 						}
 					})
-					yui.GhostButton("清理已完成").Size(yui.SizeSM).Icon(yui.IconTrash()).OnClick(func() {
-						var kept []*DownloadTask
-						for _, t := range a.tasks.Peek() {
-							if t.Status.Peek() != StatusCompleted {
-								kept = append(kept, t)
-							}
-						}
-						a.tasks.Set(kept)
+					clearBtn := yui.GhostButton("清理已完成").Size(yui.SizeSM).Icon(yui.IconTrash()).OnClick(func() {
+						a.clearCompletedPopOpen.Set(true)
 					})
-					yui.PrimaryButton("打开目录").Size(yui.SizeSM).Icon(appIconFolderOpen()).OnClick(func() {
+					yui.Popconfirm(
+						clearBtn.Element(),
+						a.clearCompletedPopOpen,
+						"清理已完成任务？",
+						ui.Placement{Side: ui.SideBottom, Align: s.End, Offset: 6, SwallowOutside: true},
+					).
+						Description("仅从任务列表移除，不会删除已下载的本地文件。").
+						ConfirmText("清理").
+						OnConfirm(func() {
+							var kept []*DownloadTask
+							for _, t := range a.tasks.Peek() {
+								if t.Status.Peek() != StatusCompleted {
+									kept = append(kept, t)
+								}
+							}
+							a.tasks.Set(kept)
+						})
+					yui.PrimaryButton("打开目录").Size(yui.SizeSM).Icon(yui.IconFolderOpen()).OnClick(func() {
 						OpenFolder(a.Cfg.DownloadDir)
 					})
 				})
@@ -199,7 +210,7 @@ func (a *BiliApp) renderTaskCard(t *DownloadTask) {
 					case 2:
 						yui.PrimaryButton("重试").Size(yui.SizeSM).Icon(appIconRefresh()).OnClick(func() { a.resumeTask(t) })
 					case 3:
-						yui.Button("打开目录").Size(yui.SizeSM).Icon(appIconFolderOpen()).OnClick(func() {
+						yui.Button("打开目录").Size(yui.SizeSM).Icon(yui.IconFolderOpen()).OnClick(func() {
 							dir := t.OutputDir
 							if out := t.OutputPath.Peek(); out != "" {
 								dir = filepath.Dir(out)

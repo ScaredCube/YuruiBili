@@ -23,6 +23,8 @@ func (a *BiliApp) renderParsePage(ws *parseWorkspace, isHome bool) {
 						Label("B 站链接").
 						Placeholder("输入或粘贴 B 站链接 / BV / av / ep / ss / fid / au...").
 						Icon(appIconLink()).
+						Clearable(true).
+						OnClear(func() { ws.parseError.Set("") }).
 						Grow(1).
 						OnSubmit(func() { a.startParseIn(ws) })
 
@@ -33,14 +35,6 @@ func (a *BiliApp) renderParsePage(ws *parseWorkspace, isHome bool) {
 						} else {
 							yui.ShowToast("剪贴板为空", "", yui.ToneNeutral)
 						}
-					})
-
-					ui.Show(func() bool { return ws.urlInput.Get() != "" }, func() {
-						clearBtn := yui.IconButton("清空链接", yui.IconClose()).OnClick(func() {
-							ws.urlInput.Set("")
-							ws.parseError.Set("")
-						})
-						yui.Tooltip(clearBtn.Element(), "清空链接")
 					})
 
 					parseLabel := func() string {
@@ -281,17 +275,20 @@ func (a *BiliApp) renderParsedHeader(ws *parseWorkspace, m *bili.ParsedMedia, is
 
 		// Row 1: Freely combinable download content toggles + primary download button
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(10)).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
 				ui.Text("内容").Style(s.NoShrink(true), s.FontWeight(s.Semibold), captionStyle)
+				onToggle := func(bool) { a.saveSettings() }
 				if isAudio {
 					yui.Badge("M4A 音频").Tone(yui.ToneSuccess).Size(yui.SizeSM).Pill()
-					yui.Checkbox(a.downloadCover, "封面").Size(yui.SizeSM).OnChange(a.saveSettings)
+					yui.ToggleButton(a.downloadCover, "封面").Size(yui.SizeSM).OnChange(onToggle)
 				} else {
-					yui.Checkbox(a.downloadVideo, "视频").Size(yui.SizeSM).OnChange(a.saveSettings)
-					yui.Checkbox(a.downloadAudio, "音频").Size(yui.SizeSM).OnChange(a.saveSettings)
-					yui.Checkbox(a.downloadCover, "封面").Size(yui.SizeSM).OnChange(a.saveSettings)
-					yui.Checkbox(a.downloadDanmu, "弹幕").Size(yui.SizeSM).OnChange(a.saveSettings)
-					yui.Checkbox(a.downloadSubtitle, "字幕").Size(yui.SizeSM).OnChange(a.saveSettings)
+					yui.ToggleGroup(func() {
+						yui.ToggleButton(a.downloadVideo, "视频").OnChange(onToggle)
+						yui.ToggleButton(a.downloadAudio, "音频").OnChange(onToggle)
+						yui.ToggleButton(a.downloadCover, "封面").OnChange(onToggle)
+						yui.ToggleButton(a.downloadDanmu, "弹幕").OnChange(onToggle)
+						yui.ToggleButton(a.downloadSubtitle, "字幕").OnChange(onToggle)
+					}).Size(yui.SizeSM).Label("下载内容")
 				}
 			})
 
@@ -410,12 +407,11 @@ func (a *BiliApp) renderEpisodeList(ws *parseWorkspace) {
 					yui.Tooltip(nextBtn.Element(), "下一页")
 				})
 
-				yui.Input(ws.episodeFilter).
+				yui.SearchInput(ws.episodeFilter).
 					Label("筛选分集").
 					Placeholder("筛选...").
-					Icon(yui.IconSearch()).
 					Size(yui.SizeSM).
-					Width(156)
+					Width(168)
 			})
 		})
 

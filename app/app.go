@@ -281,6 +281,7 @@ type BiliApp struct {
 	// Account & Login Dialog
 	user              *ui.Signal[bili.UserInfo]
 	loginOpen         *ui.Signal[bool]
+	logoutPopOpen     *ui.Signal[bool]
 	loginTab          *ui.Signal[int] // 0 = QR Code, 1 = Cookie
 	cookieInput       *ui.Signal[string]
 	qrBitmap          *ui.Signal[*ui.Bitmap]
@@ -318,7 +319,8 @@ type BiliApp struct {
 	subtitleFmtIdx   *ui.Signal[int]
 
 	// Download Manager State
-	tasks       *ui.Signal[[]*DownloadTask]
+	tasks                 *ui.Signal[[]*DownloadTask]
+	clearCompletedPopOpen *ui.Signal[bool]
 	dlFilterTab *ui.Signal[int] // 0 = 全部, 1 = 进行中, 2 = 已完成
 	taskSeq     int
 
@@ -352,6 +354,7 @@ func NewBiliApp() *BiliApp {
 		favLoading:        ui.NewSignal(false),
 		user:              ui.NewSignal(bili.UserInfo{}),
 		loginOpen:         ui.NewSignal(false),
+		logoutPopOpen:     ui.NewSignal(false),
 		loginTab:          ui.NewSignal(0),
 		cookieInput:       ui.NewSignal(""),
 		qrBitmap:          ui.NewSignal[*ui.Bitmap](nil),
@@ -380,7 +383,8 @@ func NewBiliApp() *BiliApp {
 		downloadDanmu:     ui.NewSignal(cfg.DownloadDanmu),
 		downloadSubtitle:  ui.NewSignal(cfg.DownloadSubtitle),
 		subtitleFmtIdx:    ui.NewSignal(clampIdx(cfg.SubtitleFormat, len(bili.SubtitleFormatOptions))),
-		tasks:             ui.NewSignalFunc([]*DownloadTask(nil), nil),
+		tasks:                 ui.NewSignalFunc([]*DownloadTask(nil), nil),
+		clearCompletedPopOpen: ui.NewSignal(false),
 		dlFilterTab:       ui.NewSignal(0),
 		downloadDir:       ui.NewSignal(cfg.DownloadDir),
 		ffmpegPath:        ui.NewSignal(cfg.FFmpegPath),

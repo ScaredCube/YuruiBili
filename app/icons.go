@@ -22,7 +22,6 @@ func lazyAppIcon(name string) func() *ui.SVG {
 
 var (
 	iconClipboardPaste = lazyAppIcon("clipboard-paste")
-	iconFolderOpen     = lazyAppIcon("folder-open")
 	iconGlobe          = lazyAppIcon("globe")
 	iconKeyRound       = lazyAppIcon("key-round")
 	iconLink           = lazyAppIcon("link")
@@ -35,7 +34,6 @@ var (
 )
 
 func appIconPaste() *ui.SVG      { return iconClipboardPaste() }
-func appIconFolderOpen() *ui.SVG { return iconFolderOpen() }
 func appIconGlobe() *ui.SVG      { return iconGlobe() }
 func appIconKey() *ui.SVG        { return iconKeyRound() }
 func appIconLink() *ui.SVG       { return iconLink() }

@@ -48,7 +48,7 @@ func (a *BiliApp) renderSettingsPage() {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 						yui.Input(a.downloadDir).Label("下载目录").Icon(yui.IconFolder()).Grow(1).OnChange(a.saveSettings)
 						yui.Button("选择").Icon(yui.IconFolder()).OnClick(a.pickDownloadDir)
-						yui.GhostButton("打开").Icon(appIconFolderOpen()).OnClick(func() {
+						yui.GhostButton("打开").Icon(yui.IconFolderOpen()).OnClick(func() {
 							OpenFolder(a.downloadDir.Peek())
 						})
 					})
@@ -60,9 +60,11 @@ func (a *BiliApp) renderSettingsPage() {
 							Label("FFmpeg 路径").
 							Placeholder("留空自动检测").
 							Icon(yui.IconTerminal()).
+							Clearable(true).
+							OnClear(a.saveSettings).
 							Grow(1).
 							OnChange(a.saveSettings)
-						yui.Button("浏览").Icon(appIconFolderOpen()).OnClick(a.pickFFmpegBinary)
+						yui.Button("浏览").Icon(yui.IconFolderOpen()).OnClick(a.pickFFmpegBinary)
 						yui.GhostButton("检测").Icon(appIconRefresh()).OnClick(func() {
 							detected := bili.FindFFmpeg(a.ffmpegPath.Peek())
 							a.ffmpegDetected.Set(detected)
@@ -176,38 +178,30 @@ func (a *BiliApp) renderSettingsPage() {
 				yui.CardHeader("下载与网络", "")
 
 				ui.Row().Style(s.Width(s.Fill), s.Gap(16)).Children(func() {
-					ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
-						ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween)).Children(func() {
-							ui.Text("单任务线程数").Style(captionStyle)
-							ui.Text(func() string { return fmt.Sprintf("%.0f", a.threadsSlider.Get()) }).Style(
-								s.FontWeight(s.Semibold),
-								s.Dynamic(func() s.Attr {
-									tok := tokSig.Get()
-									return s.Of(s.FontSize(tok.Type.Caption), s.TextColor(tok.TextPrimary))
-								}),
-							)
-						})
-						yui.StepSlider(a.threadsSlider, 1, 16, 1).FillWidth().OnChange(a.saveSettings)
+					ui.Column().Style(s.Grow(1), s.Gap(6)).Children(func() {
+						ui.Text("单任务线程数").Style(captionStyle)
+						yui.NumberInput(a.threadsSlider, 1, 16, 1).
+							Stepper().
+							Suffix("线程").
+							Label("单任务线程数").
+							FillWidth().
+							OnChange(func(float64) { a.saveSettings() })
 					})
 
-					ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
-						ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween)).Children(func() {
-							ui.Text("最大并发任务").Style(captionStyle)
-							ui.Text(func() string { return fmt.Sprintf("%.0f", a.concurrentSlider.Get()) }).Style(
-								s.FontWeight(s.Semibold),
-								s.Dynamic(func() s.Attr {
-									tok := tokSig.Get()
-									return s.Of(s.FontSize(tok.Type.Caption), s.TextColor(tok.TextPrimary))
-								}),
-							)
-						})
-						yui.StepSlider(a.concurrentSlider, 1, 5, 1).FillWidth().OnChange(a.saveSettings)
+					ui.Column().Style(s.Grow(1), s.Gap(6)).Children(func() {
+						ui.Text("最大并发任务").Style(captionStyle)
+						yui.NumberInput(a.concurrentSlider, 1, 5, 1).
+							Stepper().
+							Suffix("任务").
+							Label("最大并发任务").
+							FillWidth().
+							OnChange(func(float64) { a.saveSettings() })
 					})
 				})
 
 				yui.Field("代理地址", "", false, func() {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-						yui.Input(a.proxyURL).Label("代理地址").Placeholder("http://127.0.0.1:7890").Icon(appIconGlobe()).Grow(1)
+						yui.Input(a.proxyURL).Label("代理地址").Placeholder("http://127.0.0.1:7890").Icon(appIconGlobe()).Clearable(true).Grow(1)
 						yui.Button("应用").Icon(yui.IconCheck()).OnClick(func() {
 							a.saveSettings()
 							yui.ShowToast("已保存代理设置", "", yui.ToneSuccess)
